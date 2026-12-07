@@ -1,0 +1,81 @@
+name: Deploy affected apps
+
+# Every merge to main deploys, and publishes live, each app the merge affects:
+# apps whose own folder changed, every app that uses a changed library
+# (directly or through another library), and apps whose resolved packages or
+# root build files changed. .github/scripts/affected-apps.mjs decides, and the
+# detect job's summary lists why each app deploys.
+#
+# Each app deploys in its own job, so one failure doesn't stop the others. A
+# library change can therefore leave some apps on the new code and some on the
+# old one: re-run the failed jobs, or revert the PR (which redeploys every
+# affected app again).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      apps: ${{ steps.affected.outputs.apps }}
+      duplicate_ids: ${{ steps.affected.outputs.duplicate_ids }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: affected
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node .github/scripts/affected-apps.mjs "$BEFORE" "$GITHUB_SHA" --skip-duplicate-ids >> "$GITHUB_OUTPUT"
+
+  # Two PRs can each pass the required duplicate-id check on their own and
+  # still merge apps with the same id. Those apps are left out of the deploy
+  # (deploying one would overwrite the other); this job fails so it's visible.
+  refuse-duplicate-ids:
+    needs: detect
+    if: needs.detect.outputs.duplicate_ids != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          APPS: ${{ needs.detect.outputs.duplicate_ids }}
+        run: |
+          echo "::error::Not deployed: these apps share an id with another app folder, so deploying would overwrite it: $APPS. Give each a unique id in datadog-app.config.json."
+          exit 1
+
+  deploy:
+    needs: detect
+    if: needs.detect.outputs.apps != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        app: ${{ fromJson(needs.detect.outputs.apps) }}
+    # One group per app: a newer merge replaces a queued deploy of the same
+    # app, never another app's deploy.
+    concurrency:
+      group: deploy-${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      # Install once from the root lockfile. The action's own install is off
+      # (`install-command: 'true'`; empty means `npm ci`), because `npm ci`
+      # inside a workspace member reinstalls the root without the CLI and Vite.
+      - run: npm ci --no-audit --no-fund
+      # Set the DATADOG_API_KEY and DATADOG_APP_KEY repository secrets; see
+      # "Deploys" in README.md.
+      - uses: DataDog/apps-github-action@2c2495d48c9569b6eace166a5d43e60d9e5b81da # v0.1.1
+        with:
+          datadog-api-key: ${{ secrets.DATADOG_API_KEY }}
+          datadog-app-key: ${{ secrets.DATADOG_APP_KEY }}
+          app-directory: ${{ matrix.app }}
+          install-command: 'true'

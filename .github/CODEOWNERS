@@ -1,0 +1,23 @@
+# Reviewer suggestions only: code-owner review is not required to merge.
+# GitHub uses the LAST matching line. Add your folder's line at the bottom.
+# Owners are GitHub users (@user) or teams (@org/team) with write access to
+# this repo; the "App checks" workflow flags handles GitHub can't resolve.
+
+# Suggest a platform team or maintainer for the files every app builds from:
+# /.github/workflows/   @<org>/<team>
+# /.github/scripts/     @<org>/<team>
+# /package.json         @<org>/<team>
+# /.npmrc               @<org>/<team>
+# /tsconfig.base.json   @<org>/<team>
+
+# No owner: anyone can edit these files.
+/.github/CODEOWNERS
+/package-lock.json
+
+# Teams
+# /teams/<folder>/        @<org>/<team>
+# /libs/teams/<folder>/   @<org>/<team>
+
+# Users
+# /users/<folder>/        @<github-handle>
+# /libs/users/<folder>/   @<github-handle>

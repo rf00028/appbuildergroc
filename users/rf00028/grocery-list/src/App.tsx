@@ -1,0 +1,408 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { Badge } from '@datadog/druids/pills/Badge';
+import { Button } from '@datadog/druids/form/Button';
+import { Checkbox } from '@datadog/druids/form/Checkbox';
+import { InputText } from '@datadog/druids/form/InputText';
+import { ToggleSwitch } from '@datadog/druids/form/ToggleSwitch';
+import { MessageBox } from '@datadog/druids/misc/MessageBox';
+import { Spacing } from '@datadog/druids/layout/Spacing';
+import { Text } from '@datadog/druids/typography/Text';
+import { MinusIcon } from '@datadog/druids/icons/Minus';
+import { PlusIcon } from '@datadog/druids/icons/Plus';
+import { TrashIcon } from '@datadog/druids/icons/Trash';
+
+import './App.css';
+import { POPULAR_ITEMS } from './connectors/catalog';
+import { STORE_CONNECTORS, STORE_IDS, getStore } from './connectors/stores';
+import type { StoreId } from './connectors/types';
+import { priceList } from './priceList.backend';
+
+interface ListItem {
+    id: string;
+    name: string;
+    quantity: number;
+    isDone: boolean;
+}
+
+const STORAGE_KEY = 'grocery-list:v1';
+
+const STARTER_LIST: ListItem[] = [
+    { id: 'starter-1', name: 'Bananas', quantity: 2, isDone: false },
+    { id: 'starter-2', name: 'Milk', quantity: 1, isDone: false },
+    { id: 'starter-3', name: 'Eggs', quantity: 1, isDone: false },
+    { id: 'starter-4', name: 'Avocados', quantity: 1, isDone: false },
+    { id: 'starter-5', name: 'Pasta', quantity: 2, isDone: false },
+    { id: 'starter-6', name: 'Oat milk', quantity: 1, isDone: false },
+];
+
+const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+function formatPrice(value: number | undefined): string {
+    return value === undefined ? '—' : currency.format(value);
+}
+
+// Browser storage can be blocked in the sandboxed iframe, so fall back to the
+// starter list and keep working in memory.
+function loadList(): ListItem[] {
+    try {
+        const saved = window.localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+            const parsed: unknown = JSON.parse(saved);
+            if (Array.isArray(parsed)) {
+                return parsed as ListItem[];
+            }
+        }
+    } catch {
+        // Ignore unreadable storage.
+    }
+    return STARTER_LIST;
+}
+
+function saveList(items: ListItem[]) {
+    try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    } catch {
+        // Ignore blocked storage.
+    }
+}
+
+function newId(): string {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function StoreName({ storeId }: { storeId: StoreId }) {
+    const store = getStore(storeId);
+    return (
+        <span className="store-name">
+            <span className="store-dot" style={{ backgroundColor: store.color }} />
+            {store.name}
+        </span>
+    );
+}
+
+function App() {
+    const [items, setItems] = useState<ListItem[]>(loadList);
+    const [draft, setDraft] = useState('');
+    const [enabledStores, setEnabledStores] = useState<StoreId[]>(STORE_IDS);
+
+    useEffect(() => saveList(items), [items]);
+
+    // Items already in the cart don't need pricing.
+    const toBuy = useMemo(
+        () => items.filter((item) => !item.isDone).map(({ name, quantity }) => ({ name, quantity })),
+        [items],
+    );
+
+    const pricing = useQuery({
+        queryKey: ['priceList', toBuy, enabledStores],
+        queryFn: () => priceList(toBuy, enabledStores),
+        placeholderData: keepPreviousData,
+    });
+
+    const addItem = (name: string) => {
+        const trimmed = name.trim();
+        if (!trimmed) {
+            return;
+        }
+        setItems((current) => {
+            const existing = current.find((item) => item.name.toLowerCase() === trimmed.toLowerCase());
+            if (existing) {
+                return current.map((item) =>
+                    item.id === existing.id ? { ...item, quantity: item.quantity + 1, isDone: false } : item,
+                );
+            }
+            return [...current, { id: newId(), name: trimmed, quantity: 1, isDone: false }];
+        });
+        setDraft('');
+    };
+
+    const updateItem = (id: string, change: Partial<ListItem>) =>
+        setItems((current) => current.map((item) => (item.id === id ? { ...item, ...change } : item)));
+
+    const removeItem = (id: string) => setItems((current) => current.filter((item) => item.id !== id));
+
+    const toggleStore = (storeId: StoreId) =>
+        setEnabledStores((current) =>
+            current.includes(storeId)
+                ? current.filter((id) => id !== storeId)
+                : STORE_IDS.filter((id) => id === storeId || current.includes(id)),
+        );
+
+    const result = pricing.data;
+    const pricedByName = new Map(result?.items.map((priced) => [priced.request.name, priced]));
+    const visibleStores = STORE_IDS.filter((id) => enabledStores.includes(id));
+    const bestTotal = result?.totals.find((total) => total.storeId === result.bestStoreId);
+    const unmatched = result?.items.filter((priced) => !priced.productName) ?? [];
+
+    return (
+        <Spacing as="main" padding="lg" className="grocery-app">
+            <Text as="h1" size="xl" weight="bold" marginBottom="xs">
+                🛒 Grocery List
+            </Text>
+            <Text as="p" size="md" variant="secondary" marginBottom="lg">
+                Build a list once and compare it across Walmart+, Instacart, Kroger and Aldi.
+            </Text>
+
+            <section className="panel">
+                <div className="panel-header">
+                    <Text as="h2" size="lg" weight="bold">
+                        Store connectors
+                    </Text>
+                    <Badge label="Demo data" size="sm" />
+                </div>
+                <div className="connector-grid">
+                    {STORE_CONNECTORS.map((store) => {
+                        const isEnabled = enabledStores.includes(store.id);
+                        return (
+                            <div
+                                key={store.id}
+                                className={`connector-card${isEnabled ? '' : ' is-disabled'}`}
+                                style={{ borderTopColor: store.color }}
+                            >
+                                <div className="connector-title">
+                                    <Text as="span" size="md" weight="bold">
+                                        {store.name}
+                                    </Text>
+                                    <ToggleSwitch
+                                        isChecked={isEnabled}
+                                        ariaLabel={`Use ${store.name}`}
+                                        onChange={() => toggleStore(store.id)}
+                                    />
+                                </div>
+                                <Text as="p" size="sm" variant="secondary">
+                                    {store.tagline}
+                                </Text>
+                                <Text as="p" size="sm" variant={isEnabled ? 'success' : 'tertiary'}>
+                                    {isEnabled ? '● Comparing' : '○ Off'}
+                                </Text>
+                            </div>
+                        );
+                    })}
+                </div>
+            </section>
+
+            <section className="panel">
+                <Text as="h2" size="lg" weight="bold" marginBottom="sm">
+                    My list
+                </Text>
+                <div className="add-row">
+                    <InputText
+                        value={draft}
+                        placeholder="Add an item, e.g. strawberries"
+                        onChange={(event) => setDraft(event.target.value)}
+                        onReturn={() => addItem(draft)}
+                        isFullWidth
+                    />
+                    <Button label="Add" icon={PlusIcon} isPrimary onClick={() => addItem(draft)} />
+                </div>
+                <div className="quick-add">
+                    <Text as="span" size="sm" variant="secondary">
+                        Quick add:
+                    </Text>
+                    {POPULAR_ITEMS.map((name) => (
+                        <Button key={name} label={name} size="xs" isSoft onClick={() => addItem(name)} />
+                    ))}
+                </div>
+
+                {items.length === 0 ? (
+                    <Text as="p" size="md" variant="secondary">
+                        Your list is empty. Add something tasty above.
+                    </Text>
+                ) : (
+                    <div className="table-wrap">
+                        <table className="price-table">
+                            <thead>
+                                <tr>
+                                    <th className="col-check" aria-label="In cart" />
+                                    <th>Item</th>
+                                    <th className="col-qty">Qty</th>
+                                    {visibleStores.map((storeId) => (
+                                        <th key={storeId} className="col-price">
+                                            <StoreName storeId={storeId} />
+                                        </th>
+                                    ))}
+                                    <th className="col-actions" aria-label="Actions" />
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {items.map((item) => {
+                                    const priced = item.isDone ? undefined : pricedByName.get(item.name);
+                                    return (
+                                        <tr key={item.id} className={item.isDone ? 'is-done' : undefined}>
+                                            <td className="col-check">
+                                                <Checkbox
+                                                    isChecked={item.isDone}
+                                                    ariaLabel={`Mark ${item.name} as in cart`}
+                                                    onChange={() => updateItem(item.id, { isDone: !item.isDone })}
+                                                />
+                                            </td>
+                                            <td>
+                                                <div className="item-name">{item.name}</div>
+                                                {priced?.productName && (
+                                                    <div className="item-match">
+                                                        {priced.productName} · {priced.size}
+                                                    </div>
+                                                )}
+                                                {priced && !priced.productName && (
+                                                    <div className="item-match is-missing">Not in catalog</div>
+                                                )}
+                                            </td>
+                                            <td className="col-qty">
+                                                <div className="qty">
+                                                    <Button
+                                                        icon={MinusIcon}
+                                                        ariaLabel={`Fewer ${item.name}`}
+                                                        size="xs"
+                                                        isNaked
+                                                        isDisabled={item.quantity <= 1}
+                                                        onClick={() =>
+                                                            updateItem(item.id, { quantity: item.quantity - 1 })
+                                                        }
+                                                    />
+                                                    <span>{item.quantity}</span>
+                                                    <Button
+                                                        icon={PlusIcon}
+                                                        ariaLabel={`More ${item.name}`}
+                                                        size="xs"
+                                                        isNaked
+                                                        isDisabled={item.quantity >= 99}
+                                                        onClick={() =>
+                                                            updateItem(item.id, { quantity: item.quantity + 1 })
+                                                        }
+                                                    />
+                                                </div>
+                                            </td>
+                                            {visibleStores.map((storeId) => {
+                                                const offer = priced?.offers.find(
+                                                    (candidate) => candidate.storeId === storeId,
+                                                );
+                                                const isCheapest = priced?.cheapestStoreId === storeId;
+                                                return (
+                                                    <td
+                                                        key={storeId}
+                                                        className={`col-price${isCheapest ? ' is-cheapest' : ''}`}
+                                                        title={offer?.brand}
+                                                    >
+                                                        {item.isDone
+                                                            ? ''
+                                                            : offer?.available
+                                                              ? formatPrice(offer.linePrice)
+                                                              : offer
+                                                                ? 'Out of stock'
+                                                                : '—'}
+                                                    </td>
+                                                );
+                                            })}
+                                            <td className="col-actions">
+                                                <Button
+                                                    icon={TrashIcon}
+                                                    ariaLabel={`Remove ${item.name}`}
+                                                    size="xs"
+                                                    isNaked
+                                                    onClick={() => removeItem(item.id)}
+                                                />
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                            {result && visibleStores.length > 0 && (
+                                <tfoot>
+                                    {(['subtotal', 'deliveryFee', 'serviceFee', 'total'] as const).map((key) => (
+                                        <tr key={key} className={`row-${key}`}>
+                                            <td />
+                                            <td colSpan={2}>
+                                                {
+                                                    {
+                                                        subtotal: 'Subtotal',
+                                                        deliveryFee: 'Delivery fee',
+                                                        serviceFee: 'Service fee',
+                                                        total: 'Total',
+                                                    }[key]
+                                                }
+                                            </td>
+                                            {visibleStores.map((storeId) => {
+                                                const total = result.totals.find(
+                                                    (candidate) => candidate.storeId === storeId,
+                                                );
+                                                const isBest = key === 'total' && result.bestStoreId === storeId;
+                                                return (
+                                                    <td
+                                                        key={storeId}
+                                                        className={`col-price${isBest ? ' is-cheapest' : ''}`}
+                                                    >
+                                                        {formatPrice(total?.[key])}
+                                                    </td>
+                                                );
+                                            })}
+                                            <td />
+                                        </tr>
+                                    ))}
+                                </tfoot>
+                            )}
+                        </table>
+                    </div>
+                )}
+                {pricing.isError && (
+                    <MessageBox level="danger" title="Couldn't price your list" marginTop="md">
+                        The pricing backend function failed. Backend functions run when the app is previewed or deployed in Datadog.
+                    </MessageBox>
+                )}
+                {visibleStores.length === 0 && (
+                    <MessageBox level="warning" title="No stores connected" marginTop="md">
+                        Turn on at least one store connector to compare prices.
+                    </MessageBox>
+                )}
+                {unmatched.length > 0 && (
+                    <Text as="p" size="sm" variant="secondary" marginTop="sm">
+                        No catalog match for {unmatched.map((priced) => `"${priced.request.name}"`).join(', ')}.
+                    </Text>
+                )}
+            </section>
+
+            {result && result.splitCart.lines.length > 0 && visibleStores.length > 0 && (
+                <section className="summary-grid">
+                    <div className="panel summary-card">
+                        <Text as="h2" size="lg" weight="bold" marginBottom="sm">
+                            Best single store
+                        </Text>
+                        {bestTotal ? (
+                            <>
+                                <Text as="p" size="xl" weight="bold">
+                                    <StoreName storeId={bestTotal.storeId} />
+                                </Text>
+                                <Text as="p" size="md">
+                                    {formatPrice(bestTotal.total)} including fees
+                                </Text>
+                            </>
+                        ) : (
+                            <Text as="p" size="md" variant="secondary">
+                                No connected store carries every item. Try the split cart.
+                            </Text>
+                        )}
+                    </div>
+                    <div className="panel summary-card">
+                        <Text as="h2" size="lg" weight="bold" marginBottom="sm">
+                            Split cart (cheapest per item)
+                        </Text>
+                        <ul className="split-list">
+                            {result.splitCart.lines.map((line) => (
+                                <li key={line.itemName}>
+                                    <span>{line.itemName}</span>
+                                    <StoreName storeId={line.storeId} />
+                                    <span className="split-price">{formatPrice(line.linePrice)}</span>
+                                </li>
+                            ))}
+                        </ul>
+                        <Text as="p" size="md" weight="bold" marginTop="sm">
+                            {formatPrice(result.splitCart.subtotal)} before fees
+                        </Text>
+                    </div>
+                </section>
+            )}
+        </Spacing>
+    );
+}
+
+export default App;

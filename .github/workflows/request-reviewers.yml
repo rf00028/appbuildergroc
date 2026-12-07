@@ -1,0 +1,62 @@
+name: Request reviewers
+
+# When a PR changes a library, requests the CODEOWNERS of every app that uses
+# it (directly or through another library) as optional reviewers. GitHub
+# already requests the owners of files the PR changes. Nothing here blocks a
+# merge: no approval is required.
+#
+# User owners are requested with the workflow's GITHUB_TOKEN. GITHUB_TOKEN
+# can't request team reviewers, so team owners are requested only when the
+# optional DATADOG_APPS_REVIEWERS_TOKEN repository secret is set (a GitHub App
+# token or fine-grained token with pull requests: write and organization
+# members: read). Without it the job summary lists the teams it skipped.
+#
+# Runs from main under pull_request_target and reads the PR only as git data.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: request-reviewers-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  request-reviewers:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      # Checks out main (the base branch) by default under pull_request_target.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Fetch the PR's merge commit (data only)
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "+refs/pull/$PR/merge:refs/remotes/pr/merge"
+      - id: owners
+        env:
+          CAN_REQUEST_TEAMS: ${{ secrets.DATADOG_APPS_REVIEWERS_TOKEN != '' }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: node .github/scripts/request-reviewers.mjs HEAD refs/remotes/pr/merge "$AUTHOR" >> "$GITHUB_OUTPUT"
+      - name: Request reviews
+        if: steps.owners.outputs.users != '[]' || steps.owners.outputs.teams != '[]'
+        env:
+          GH_TOKEN: ${{ secrets.DATADOG_APPS_REVIEWERS_TOKEN || github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          USERS: ${{ steps.owners.outputs.users }}
+          TEAMS: ${{ steps.owners.outputs.teams }}
+        # One request per owner: GitHub rejects the whole call if any login
+        # can't be requested (no write access, renamed, invisible team).
+        run: |
+          request() {
+            gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/requested_reviewers" -f "$1[]=$2" >/dev/null 2>&1 &&
+              echo "Requested $2" ||
+              echo "::warning::Could not request $2 as a reviewer. Check its CODEOWNERS line and that it has access to this repository."
+          }
+          for user in $(jq -r '.[]' <<<"$USERS"); do request reviewers "$user"; done
+          for team in $(jq -r '.[]' <<<"$TEAMS"); do request team_reviewers "$team"; done
