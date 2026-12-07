@@ -1,4 +1,4 @@
-export type StoreId = 'walmart' | 'instacart' | 'kroger' | 'aldi';
+export type StoreId = 'walmart' | 'instacart' | 'kroger' | 'aldi' | 'amazonfresh';
 
 export interface StoreConnector {
     id: StoreId;
@@ -12,6 +12,11 @@ export interface StoreConnector {
     serviceFeeRate: number;
     // Demo connectors price from a sample catalog instead of a live retailer API.
     mode: 'demo';
+    // Retailer pages the user opens in a new tab. Sign-in and checkout happen
+    // on the retailer's site, so the app never handles account credentials.
+    signInUrl: string;
+    cartUrl: string;
+    searchUrl: (query: string) => string;
 }
 
 export interface ListItemRequest {

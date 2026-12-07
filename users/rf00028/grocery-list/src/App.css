@@ -168,6 +168,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 16px;
+    margin-bottom: 16px;
 }
 
 .summary-card {
@@ -191,4 +192,53 @@
 .split-price {
     text-align: right;
     font-variant-numeric: tabular-nums;
+}
+
+.connector-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: auto;
+}
+
+.order-header {
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+
+.order-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 12px;
+}
+
+.order-card {
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    border-top: 4px solid;
+    border-radius: 6px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.order-lines {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.order-lines li {
+    display: grid;
+    grid-template-columns: auto 1fr 64px auto;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 0;
+    font-size: 13px;
+}
+
+.order-lines li.is-added .order-item {
+    text-decoration: line-through;
+    opacity: 0.6;
 }

@@ -10,6 +10,9 @@ export const STORE_CONNECTORS: StoreConnector[] = [
         deliveryFee: 9.95,
         serviceFeeRate: 0,
         mode: 'demo',
+        signInUrl: 'https://www.walmart.com/account/login',
+        cartUrl: 'https://www.walmart.com/cart',
+        searchUrl: (query) => `https://www.walmart.com/search?q=${encodeURIComponent(query)}`,
     },
     {
         id: 'instacart',
@@ -20,6 +23,9 @@ export const STORE_CONNECTORS: StoreConnector[] = [
         deliveryFee: 3.99,
         serviceFeeRate: 0.05,
         mode: 'demo',
+        signInUrl: 'https://www.instacart.com/login',
+        cartUrl: 'https://www.instacart.com/store',
+        searchUrl: (query) => `https://www.instacart.com/store/s?k=${encodeURIComponent(query)}`,
     },
     {
         id: 'kroger',
@@ -30,6 +36,9 @@ export const STORE_CONNECTORS: StoreConnector[] = [
         deliveryFee: 6.95,
         serviceFeeRate: 0,
         mode: 'demo',
+        signInUrl: 'https://www.kroger.com/signin',
+        cartUrl: 'https://www.kroger.com/cart',
+        searchUrl: (query) => `https://www.kroger.com/search?query=${encodeURIComponent(query)}`,
     },
     {
         id: 'aldi',
@@ -40,6 +49,22 @@ export const STORE_CONNECTORS: StoreConnector[] = [
         deliveryFee: 0,
         serviceFeeRate: 0,
         mode: 'demo',
+        signInUrl: 'https://www.aldi.us/',
+        cartUrl: 'https://www.aldi.us/',
+        searchUrl: (query) => `https://www.aldi.us/results?q=${encodeURIComponent(query)}`,
+    },
+    {
+        id: 'amazonfresh',
+        name: 'Amazon Fresh',
+        tagline: 'Prime delivery, free on $150+',
+        color: '#232f3e',
+        freeDeliveryMinimum: 150,
+        deliveryFee: 9.95,
+        serviceFeeRate: 0,
+        mode: 'demo',
+        signInUrl: 'https://www.amazon.com/gp/css/homepage.html',
+        cartUrl: 'https://www.amazon.com/gp/cart/view.html',
+        searchUrl: (query) => `https://www.amazon.com/s?k=${encodeURIComponent(query)}&i=amazonfresh`,
     },
 ];
 

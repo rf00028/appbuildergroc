@@ -71,6 +71,7 @@ const STORE_PRICE_LEVEL: Record<StoreId, number> = {
     instacart: 1.12,
     kroger: 1.0,
     aldi: 0.84,
+    amazonfresh: 1.03,
 };
 
 const STORE_BRAND: Record<StoreId, string> = {
@@ -78,6 +79,7 @@ const STORE_BRAND: Record<StoreId, string> = {
     instacart: 'Name brand',
     kroger: 'Kroger',
     aldi: 'Simply Nature',
+    amazonfresh: 'Amazon Fresh',
 };
 
 function normalize(text: string): string {

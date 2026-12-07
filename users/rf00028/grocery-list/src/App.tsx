@@ -4,6 +4,7 @@ import { Badge } from '@datadog/druids/pills/Badge';
 import { Button } from '@datadog/druids/form/Button';
 import { Checkbox } from '@datadog/druids/form/Checkbox';
 import { InputText } from '@datadog/druids/form/InputText';
+import { ToggleButtons } from '@datadog/druids/form/ToggleButtons';
 import { ToggleSwitch } from '@datadog/druids/form/ToggleSwitch';
 import { MessageBox } from '@datadog/druids/misc/MessageBox';
 import { Spacing } from '@datadog/druids/layout/Spacing';
@@ -15,7 +16,7 @@ import { TrashIcon } from '@datadog/druids/icons/Trash';
 import './App.css';
 import { POPULAR_ITEMS } from './connectors/catalog';
 import { STORE_CONNECTORS, STORE_IDS, getStore } from './connectors/stores';
-import type { StoreId } from './connectors/types';
+import type { PriceListResult, StoreId } from './connectors/types';
 import { priceList } from './priceList.backend';
 
 interface ListItem {
@@ -81,10 +82,45 @@ function StoreName({ storeId }: { storeId: StoreId }) {
     );
 }
 
+type OrderPlan = 'best' | 'split';
+
+interface OrderLine {
+    productName: string;
+    quantity: number;
+    linePrice: number;
+}
+
+interface StoreOrder {
+    storeId: StoreId;
+    lines: OrderLine[];
+    subtotal: number;
+}
+
+// Groups the list by the store each item is bought from: the best single store
+// for every item, or each item's cheapest store.
+function buildOrders(result: PriceListResult, plan: OrderPlan): StoreOrder[] {
+    const orders = new Map<StoreId, StoreOrder>();
+    for (const item of result.items) {
+        const storeId = plan === 'best' ? result.bestStoreId : item.cheapestStoreId;
+        const offer = item.offers.find((candidate) => candidate.storeId === storeId);
+        if (!storeId || !item.productName || !offer?.available || offer.linePrice === undefined) {
+            continue;
+        }
+        const order = orders.get(storeId) ?? { storeId, lines: [], subtotal: 0 };
+        order.lines.push({ productName: item.productName, quantity: item.request.quantity, linePrice: offer.linePrice });
+        order.subtotal = Math.round((order.subtotal + offer.linePrice) * 100) / 100;
+        orders.set(storeId, order);
+    }
+    return STORE_IDS.flatMap((id) => orders.get(id) ?? []);
+}
+
 function App() {
     const [items, setItems] = useState<ListItem[]>(loadList);
     const [draft, setDraft] = useState('');
     const [enabledStores, setEnabledStores] = useState<StoreId[]>(STORE_IDS);
+    const [orderPlan, setOrderPlan] = useState<OrderPlan>('best');
+    // Lines the user has added to the retailer's cart, keyed by store and product.
+    const [addedLines, setAddedLines] = useState<Record<string, boolean>>({});
 
     useEffect(() => saveList(items), [items]);
 
@@ -134,6 +170,9 @@ function App() {
     const visibleStores = STORE_IDS.filter((id) => enabledStores.includes(id));
     const bestTotal = result?.totals.find((total) => total.storeId === result.bestStoreId);
     const unmatched = result?.items.filter((priced) => !priced.productName) ?? [];
+    const activePlan: OrderPlan = result?.bestStoreId ? orderPlan : 'split';
+    const orders = result && visibleStores.length > 0 ? buildOrders(result, activePlan) : [];
+    const toggleAdded = (key: string) => setAddedLines((current) => ({ ...current, [key]: !current[key] }));
 
     return (
         <Spacing as="main" padding="lg" className="grocery-app">
@@ -141,7 +180,7 @@ function App() {
                 🛒 Grocery List
             </Text>
             <Text as="p" size="md" variant="secondary" marginBottom="lg">
-                Build a list once and compare it across Walmart+, Instacart, Kroger and Aldi.
+                Build a list once, compare it across Walmart+, Instacart, Kroger, Aldi and Amazon Fresh, then order from the cheapest.
             </Text>
 
             <section className="panel">
@@ -173,9 +212,18 @@ function App() {
                                 <Text as="p" size="sm" variant="secondary">
                                     {store.tagline}
                                 </Text>
-                                <Text as="p" size="sm" variant={isEnabled ? 'success' : 'tertiary'}>
-                                    {isEnabled ? '● Comparing' : '○ Off'}
-                                </Text>
+                                <div className="connector-footer">
+                                    <Text as="span" size="sm" variant={isEnabled ? 'success' : 'tertiary'}>
+                                        {isEnabled ? '● Comparing' : '○ Off'}
+                                    </Text>
+                                    <Button
+                                        label="Sign in"
+                                        size="xs"
+                                        isSoft
+                                        href={store.signInUrl}
+                                        isExternal
+                                    />
+                                </div>
                             </div>
                         );
                     })}
@@ -399,6 +447,99 @@ function App() {
                             {formatPrice(result.splitCart.subtotal)} before fees
                         </Text>
                     </div>
+                </section>
+            )}
+
+            {orders.length > 0 && (
+                <section className="panel">
+                    <div className="panel-header order-header">
+                        <Text as="h2" size="lg" weight="bold">
+                            Place your order
+                        </Text>
+                        <ToggleButtons<OrderPlan>
+                            size="sm"
+                            value={activePlan}
+                            onChange={setOrderPlan}
+                            options={[
+                                {
+                                    value: 'best',
+                                    label: 'Best single store',
+                                    isDisabled: !result?.bestStoreId,
+                                },
+                                { value: 'split', label: 'Split cart' },
+                            ]}
+                        />
+                    </div>
+                    <Text as="p" size="sm" variant="secondary" marginBottom="md">
+                        Sign in and check out on each retailer's site with your own account; this app never sees
+                        your password or payment details. For each item, open it at the store, add it to your
+                        cart, and tick it off here. The retailer's cart shows the real price, which can differ
+                        from these estimates.
+                    </Text>
+                    <div className="order-grid">
+                        {orders.map((order) => {
+                            const store = getStore(order.storeId);
+                            const addedCount = order.lines.filter(
+                                (line) => addedLines[`${order.storeId}:${line.productName}`],
+                            ).length;
+                            return (
+                                <div
+                                    key={order.storeId}
+                                    className="order-card"
+                                    style={{ borderTopColor: store.color }}
+                                >
+                                    <div className="connector-title">
+                                        <Text as="span" size="md" weight="bold">
+                                            <StoreName storeId={order.storeId} />
+                                        </Text>
+                                        <Button label="Sign in" size="xs" isSoft href={store.signInUrl} isExternal />
+                                    </div>
+                                    <ul className="order-lines">
+                                        {order.lines.map((line) => {
+                                            const key = `${order.storeId}:${line.productName}`;
+                                            return (
+                                                <li key={key} className={addedLines[key] ? 'is-added' : undefined}>
+                                                    <Checkbox
+                                                        isChecked={Boolean(addedLines[key])}
+                                                        ariaLabel={`${line.productName} added to ${store.name} cart`}
+                                                        onChange={() => toggleAdded(key)}
+                                                    />
+                                                    <span className="order-item">
+                                                        {line.quantity} × {line.productName}
+                                                    </span>
+                                                    <span className="split-price">{formatPrice(line.linePrice)}</span>
+                                                    <Button
+                                                        label="Find"
+                                                        size="xs"
+                                                        isNaked
+                                                        href={store.searchUrl(line.productName)}
+                                                        isExternal
+                                                    />
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                    <div className="connector-footer">
+                                        <Text as="span" size="sm" variant="secondary">
+                                            {addedCount} of {order.lines.length} added · {formatPrice(order.subtotal)}{' '}
+                                            est.
+                                        </Text>
+                                        <Button
+                                            label={`Check out at ${store.name}`}
+                                            size="sm"
+                                            isPrimary={addedCount === order.lines.length}
+                                            href={store.cartUrl}
+                                            isExternal
+                                        />
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    <Text as="p" size="sm" variant="tertiary" marginTop="sm">
+                        Links open in a new tab. If nothing opens, your browser blocked the new tab from this
+                        embedded app.
+                    </Text>
                 </section>
             )}
         </Spacing>
