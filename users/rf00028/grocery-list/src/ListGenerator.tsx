@@ -11,6 +11,7 @@ import { planEvent } from './connectors/events';
 import { itemsFromRecipeText, type GeneratedList } from './connectors/recipes';
 import type { ListItemRequest } from './connectors/types';
 import { listFromRecipeUrl } from './generateList.backend';
+import { SectionHeader } from './SectionHeader';
 
 type Source = 'event' | 'recipeUrl' | 'recipeText';
 
@@ -74,10 +75,7 @@ export function ListGenerator({ onAdd }: { onAdd: (items: ListItemRequest[], rep
 
     return (
         <section className="panel">
-            <div className="panel-header order-header">
-                <Text as="h2" size="lg" weight="bold">
-                    Generate a list
-                </Text>
+            <SectionHeader step={3} title="Generate a list" subtitle="From an event, a recipe link or pasted ingredients">
                 <ToggleButtons<Source>
                     size="sm"
                     value={source}
@@ -88,7 +86,7 @@ export function ListGenerator({ onAdd }: { onAdd: (items: ListItemRequest[], rep
                         fetchRecipe.reset();
                     }}
                 />
-            </div>
+            </SectionHeader>
 
             {source === 'event' && (
                 <div className="add-row">
@@ -139,7 +137,7 @@ export function ListGenerator({ onAdd }: { onAdd: (items: ListItemRequest[], rep
                     />
                 </>
             )}
-            <Text as="p" size="sm" variant="secondary" marginTop="xs">
+            <p className="hint">
                 {
                     {
                         event: 'Mention the occasion, the number of guests, and whether it’s for kids. Quantities scale with the guest count.',
@@ -147,7 +145,7 @@ export function ListGenerator({ onAdd }: { onAdd: (items: ListItemRequest[], rep
                         recipeText: 'Copy the ingredient list from a recipe, a photo’s text or a cookbook.',
                     }[source]
                 }
-            </Text>
+            </p>
 
             {fetchRecipe.isError && (
                 <MessageBox level="danger" title="Couldn't read that recipe" marginTop="md">
@@ -157,9 +155,9 @@ export function ListGenerator({ onAdd }: { onAdd: (items: ListItemRequest[], rep
 
             {draft && (
                 <div className="draft">
-                    <Text as="p" size="md" weight="bold">
-                        {draft.title} · {draft.items.length} items
-                    </Text>
+                    <p className="draft-title">
+                        ✨ {draft.title} · {draft.items.length} items
+                    </p>
                     {draft.detail && (
                         <Text as="p" size="sm" variant="secondary">
                             {draft.detail}
