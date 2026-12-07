@@ -1,4 +1,6 @@
-export type StoreId = 'walmart' | 'instacart' | 'kroger' | 'aldi';
+import type { DietaryPreference } from './preferences';
+
+export type StoreId = 'walmart' | 'instacart' | 'kroger' | 'aldi' | 'amazonfresh';
 
 export interface StoreConnector {
     id: StoreId;
@@ -12,6 +14,11 @@ export interface StoreConnector {
     serviceFeeRate: number;
     // Demo connectors price from a sample catalog instead of a live retailer API.
     mode: 'demo';
+    // Retailer pages the user opens in a new tab. Sign-in and checkout happen
+    // on the retailer's site, so the app never handles account credentials.
+    signInUrl: string;
+    cartUrl: string;
+    searchUrl: (query: string) => string;
 }
 
 export interface ListItemRequest {
@@ -32,6 +39,13 @@ export interface PricedItem {
     // Catalog product the free-text name resolved to, if any.
     productName?: string;
     size?: string;
+    // Catalog product the name matched before a dietary substitute replaced it.
+    substitutedFrom?: string;
+    isOrganic?: boolean;
+    // Organic was requested but the product has no organic version.
+    noOrganicOption?: boolean;
+    // Dietary preferences the priced product still doesn't meet.
+    unmetPreferences?: DietaryPreference[];
     offers: StoreOffer[];
     cheapestStoreId?: StoreId;
 }

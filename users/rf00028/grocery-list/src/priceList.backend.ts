@@ -1,4 +1,5 @@
-import { findProduct, priceAt } from './connectors/catalog';
+import { findProduct, priceAt, resolveProduct } from './connectors/catalog';
+import { isPreference, type Preference } from './connectors/preferences';
 import { getStore, isStoreId } from './connectors/stores';
 import type {
     ListItemRequest,
@@ -45,19 +46,31 @@ function sanitizeStores(storeIds: unknown): StoreId[] {
     return [...new Set(storeIds.filter(isStoreId))];
 }
 
+function sanitizePreferences(preferences: unknown): Preference[] {
+    return Array.isArray(preferences) ? [...new Set(preferences.filter(isPreference))] : [];
+}
+
 // Prices a grocery list at every enabled store connector and works out the
-// cheapest single store and the cheapest split across stores.
-export async function priceList(items: ListItemRequest[], storeIds: StoreId[]): Promise<PriceListResult> {
+// cheapest single store and the cheapest split across stores. Dietary
+// preferences swap in substitutes and organic versions before pricing.
+export async function priceList(
+    items: ListItemRequest[],
+    storeIds: StoreId[],
+    preferences: Preference[] = [],
+): Promise<PriceListResult> {
     const requests = sanitizeItems(items);
     const stores = sanitizeStores(storeIds);
+    const activePreferences = sanitizePreferences(preferences);
 
     const pricedItems: PricedItem[] = requests.map((request) => {
-        const product = findProduct(request.name);
-        if (!product) {
+        const matched = findProduct(request.name);
+        if (!matched) {
             return { request, offers: [] };
         }
+        const resolved = resolveProduct(matched, activePreferences);
+        const { product, isOrganic } = resolved;
         const offers: StoreOffer[] = stores.map((storeId) => {
-            const price = priceAt(product, storeId);
+            const price = priceAt(product, storeId, isOrganic);
             if (!price) {
                 return { storeId, available: false };
             }
@@ -74,8 +87,12 @@ export async function priceList(items: ListItemRequest[], storeIds: StoreId[]): 
             .sort((a, b) => (a.linePrice ?? 0) - (b.linePrice ?? 0))[0];
         return {
             request,
-            productName: product.name,
+            productName: isOrganic ? `Organic ${product.name}` : product.name,
             size: product.size,
+            substitutedFrom: resolved.substitutedFrom?.name,
+            isOrganic,
+            noOrganicOption: resolved.noOrganicOption || undefined,
+            unmetPreferences: resolved.unmetPreferences.length > 0 ? resolved.unmetPreferences : undefined,
             offers,
             cheapestStoreId: cheapest?.storeId,
         };
