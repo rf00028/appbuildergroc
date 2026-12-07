@@ -1,3 +1,5 @@
+import type { DietaryPreference } from './preferences';
+
 export type StoreId = 'walmart' | 'instacart' | 'kroger' | 'aldi' | 'amazonfresh';
 
 export interface StoreConnector {
@@ -37,6 +39,13 @@ export interface PricedItem {
     // Catalog product the free-text name resolved to, if any.
     productName?: string;
     size?: string;
+    // Catalog product the name matched before a dietary substitute replaced it.
+    substitutedFrom?: string;
+    isOrganic?: boolean;
+    // Organic was requested but the product has no organic version.
+    noOrganicOption?: boolean;
+    // Dietary preferences the priced product still doesn't meet.
+    unmetPreferences?: DietaryPreference[];
     offers: StoreOffer[];
     cheapestStoreId?: StoreId;
 }

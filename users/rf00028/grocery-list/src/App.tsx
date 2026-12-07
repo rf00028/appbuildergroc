@@ -14,9 +14,11 @@ import { PlusIcon } from '@datadog/druids/icons/Plus';
 import { TrashIcon } from '@datadog/druids/icons/Trash';
 
 import './App.css';
-import { POPULAR_ITEMS } from './connectors/catalog';
+import { POPULAR_ITEMS, findProduct } from './connectors/catalog';
+import { PREFERENCES, isPreference, preferenceLabel, type Preference } from './connectors/preferences';
 import { STORE_CONNECTORS, STORE_IDS, getStore } from './connectors/stores';
-import type { PriceListResult, StoreId } from './connectors/types';
+import type { ListItemRequest, PriceListResult, StoreId } from './connectors/types';
+import { ListGenerator } from './ListGenerator';
 import { priceList } from './priceList.backend';
 
 interface ListItem {
@@ -27,6 +29,7 @@ interface ListItem {
 }
 
 const STORAGE_KEY = 'grocery-list:v1';
+const PREFERENCES_KEY = 'grocery-list:preferences';
 
 const STARTER_LIST: ListItem[] = [
     { id: 'starter-1', name: 'Bananas', quantity: 2, isDone: false },
@@ -63,6 +66,23 @@ function loadList(): ListItem[] {
 function saveList(items: ListItem[]) {
     try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    } catch {
+        // Ignore blocked storage.
+    }
+}
+
+function loadPreferences(): Preference[] {
+    try {
+        const parsed: unknown = JSON.parse(window.localStorage.getItem(PREFERENCES_KEY) ?? '[]');
+        return Array.isArray(parsed) ? parsed.filter(isPreference) : [];
+    } catch {
+        return [];
+    }
+}
+
+function savePreferences(preferences: Preference[]) {
+    try {
+        window.localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences));
     } catch {
         // Ignore blocked storage.
     }
@@ -118,11 +138,13 @@ function App() {
     const [items, setItems] = useState<ListItem[]>(loadList);
     const [draft, setDraft] = useState('');
     const [enabledStores, setEnabledStores] = useState<StoreId[]>(STORE_IDS);
+    const [preferences, setPreferences] = useState<Preference[]>(loadPreferences);
     const [orderPlan, setOrderPlan] = useState<OrderPlan>('best');
     // Lines the user has added to the retailer's cart, keyed by store and product.
     const [addedLines, setAddedLines] = useState<Record<string, boolean>>({});
 
     useEffect(() => saveList(items), [items]);
+    useEffect(() => savePreferences(preferences), [preferences]);
 
     // Items already in the cart don't need pricing.
     const toBuy = useMemo(
@@ -131,8 +153,8 @@ function App() {
     );
 
     const pricing = useQuery({
-        queryKey: ['priceList', toBuy, enabledStores],
-        queryFn: () => priceList(toBuy, enabledStores),
+        queryKey: ['priceList', toBuy, enabledStores, preferences],
+        queryFn: () => priceList(toBuy, enabledStores, preferences),
         placeholderData: keepPreviousData,
     });
 
@@ -152,6 +174,24 @@ function App() {
         });
         setDraft('');
     };
+
+    // Merges generated items into the list, adding quantities for items that
+    // match the same product ("Eggs" and "Large Eggs"), or replaces the list.
+    const addItems = (generated: ListItemRequest[], replace: boolean) =>
+        setItems((current) => {
+            const next = replace ? [] : [...current];
+            const productKey = (name: string) => findProduct(name)?.name ?? name.toLowerCase();
+            for (const { name, quantity } of generated) {
+                const index = next.findIndex((item) => productKey(item.name) === productKey(name));
+                const existing = next[index];
+                if (existing) {
+                    next[index] = { ...existing, quantity: Math.min(99, existing.quantity + quantity), isDone: false };
+                } else {
+                    next.push({ id: newId(), name, quantity, isDone: false });
+                }
+            }
+            return next;
+        });
 
     const updateItem = (id: string, change: Partial<ListItem>) =>
         setItems((current) => current.map((item) => (item.id === id ? { ...item, ...change } : item)));
@@ -231,6 +271,31 @@ function App() {
             </section>
 
             <section className="panel">
+                <div className="panel-header">
+                    <Text as="h2" size="lg" weight="bold">
+                        Dietary preferences
+                    </Text>
+                </div>
+                <div className="preferences">
+                    <ToggleButtons<Preference, true, true>
+                        size="sm"
+                        isMultiSelect
+                        canBeEmpty
+                        value={preferences}
+                        options={PREFERENCES.map(({ id, label }) => ({ value: id, label }))}
+                        onChange={(value) => setPreferences(value ?? [])}
+                    />
+                </div>
+                <Text as="p" size="sm" variant="secondary" marginTop="xs">
+                    Items that don’t fit are swapped for a product that does, and Organic prices the organic
+                    version. Dietary details are typical for each product type: check the label, especially for
+                    allergies, kosher and halal.
+                </Text>
+            </section>
+
+            <ListGenerator onAdd={addItems} />
+
+            <section className="panel">
                 <Text as="h2" size="lg" weight="bold" marginBottom="sm">
                     My list
                 </Text>
@@ -291,6 +356,23 @@ function App() {
                                                     <div className="item-match">
                                                         {priced.productName} · {priced.size}
                                                     </div>
+                                                )}
+                                                {priced?.substitutedFrom && (
+                                                    <div className="item-match is-swap">
+                                                        Swapped from {priced.substitutedFrom}
+                                                    </div>
+                                                )}
+                                                {priced?.unmetPreferences && (
+                                                    <div className="item-match is-missing">
+                                                        Not{' '}
+                                                        {priced.unmetPreferences
+                                                            .map((preference) => preferenceLabel(preference).toLowerCase())
+                                                            .join(' or ')}
+                                                        : no substitute in the catalog
+                                                    </div>
+                                                )}
+                                                {priced?.noOrganicOption && (
+                                                    <div className="item-match">No organic version</div>
                                                 )}
                                                 {priced && !priced.productName && (
                                                     <div className="item-match is-missing">Not in catalog</div>

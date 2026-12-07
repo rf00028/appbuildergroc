@@ -242,3 +242,49 @@
     text-decoration: line-through;
     opacity: 0.6;
 }
+
+.draft {
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 6px;
+    background: rgba(128, 128, 128, 0.08);
+}
+
+.draft-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    list-style: none;
+    margin: 8px 0;
+    padding: 0;
+}
+
+.draft-items li {
+    padding: 2px 8px;
+    border: 1px solid rgba(128, 128, 128, 0.3);
+    border-radius: 12px;
+    font-size: 12px;
+}
+
+.draft-items li.is-missing {
+    border-style: dashed;
+    color: #b35900;
+}
+
+.draft-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.preferences {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.item-match.is-swap {
+    color: #1a5fb4;
+    opacity: 1;
+}
