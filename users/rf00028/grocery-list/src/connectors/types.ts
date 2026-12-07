@@ -1,0 +1,63 @@
+export type StoreId = 'walmart' | 'instacart' | 'kroger' | 'aldi';
+
+export interface StoreConnector {
+    id: StoreId;
+    name: string;
+    tagline: string;
+    color: string;
+    // Orders at or above this subtotal skip the delivery fee.
+    freeDeliveryMinimum: number;
+    deliveryFee: number;
+    // Fraction of the subtotal charged as a service fee.
+    serviceFeeRate: number;
+    // Demo connectors price from a sample catalog instead of a live retailer API.
+    mode: 'demo';
+}
+
+export interface ListItemRequest {
+    name: string;
+    quantity: number;
+}
+
+export interface StoreOffer {
+    storeId: StoreId;
+    available: boolean;
+    brand?: string;
+    unitPrice?: number;
+    linePrice?: number;
+}
+
+export interface PricedItem {
+    request: ListItemRequest;
+    // Catalog product the free-text name resolved to, if any.
+    productName?: string;
+    size?: string;
+    offers: StoreOffer[];
+    cheapestStoreId?: StoreId;
+}
+
+export interface StoreTotal {
+    storeId: StoreId;
+    itemsAvailable: number;
+    subtotal: number;
+    deliveryFee: number;
+    serviceFee: number;
+    total: number;
+}
+
+export interface SplitCartLine {
+    itemName: string;
+    storeId: StoreId;
+    linePrice: number;
+}
+
+export interface PriceListResult {
+    items: PricedItem[];
+    totals: StoreTotal[];
+    // Store with the lowest total among those that carry every matched item.
+    bestStoreId?: StoreId;
+    splitCart: {
+        lines: SplitCartLine[];
+        subtotal: number;
+    };
+}

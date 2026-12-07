@@ -1,0 +1,7 @@
+{
+  "$schema": "https://unpkg.com/@datadog/create-apps/dist/datadog-app.config.schema.json",
+  "datadogSite": "datadoghq.com",
+  "id": "cf4ee968-a946-4d1e-9e57-4c3bb6161a83",
+  "name": "Grocery List",
+  "tags": []
+}

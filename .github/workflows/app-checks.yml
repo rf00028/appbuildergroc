@@ -1,0 +1,55 @@
+name: App checks
+
+# Advisory: these checks only affect the PR author's own work, so a failure
+# warns without blocking the merge. Checks that protect other people's apps
+# are required and live in protected-checks.yml.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  app-ids:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: node .github/scripts/check-app-ids.mjs "origin/$GITHUB_BASE_REF"
+
+  react-alignment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node .github/scripts/validate-workspace.mjs
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+
+  codeowners:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          errors=$(gh api "repos/$GITHUB_REPOSITORY/codeowners/errors?ref=$HEAD_SHA" \
+            --jq '.errors[] | "::error file=.github/CODEOWNERS,line=\(.line)::\(.kind): \(.source)"')
+          if [ -n "$errors" ]; then
+            echo "$errors"
+            exit 1
+          fi

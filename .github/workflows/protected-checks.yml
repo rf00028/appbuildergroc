@@ -1,0 +1,124 @@
+name: Protected checks
+
+# Required status checks (repository ruleset on main): `protected-checks` and
+# `protected-builds` block a PR that would break someone else's app. Nothing
+# else blocks merging; authors merge their own PRs without an approval.
+#
+# Libraries are versionless: every app builds from the libraries on main. So a
+# PR must build, typecheck and test every app it affects, including other
+# people's apps that use a library it changes, before it merges.
+#
+# Trust boundary: pull_request_target runs this workflow from main, never from
+# the PR, so a PR can't change what is checked or skip an affected app.
+# - `protected-checks` runs main's scripts and reads the PR only as git data.
+# - `build` has to run the PR's code (npm ci, typecheck, tests, build). It gets
+#   a read-only token, no secrets and no cache, so that code can't publish,
+#   deploy or poison later runs.
+on:
+  pull_request_target:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: protected-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  protected-checks:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.affected.outputs.targets }}
+      merge_sha: ${{ steps.merge.outputs.sha }}
+    steps:
+      # Checks out main (the base branch) by default under pull_request_target.
+      # Credentials stay for the fetch below; this job runs only main's code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # The merge ref is the PR applied on top of the latest main, so checks
+      # and builds see what main will look like after the merge. GitHub
+      # rebuilds it in the background after each push, so wait until it holds
+      # the PR's current head, and build exactly the commit checked here.
+      - name: Fetch the PR's merge commit (data only)
+        id: merge
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if git fetch --no-tags origin "+refs/pull/$PR/merge:refs/remotes/pr/merge" &&
+              [ "$(git rev-parse refs/remotes/pr/merge^2)" = "$HEAD_SHA" ]; then
+              echo "sha=$(git rev-parse refs/remotes/pr/merge)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::GitHub has no merge commit for this PR's latest push. If the PR has merge conflicts with main, merge main into it and push again; otherwise re-run this workflow."
+          exit 1
+      - name: No duplicate app ids
+        run: node .github/scripts/protected-checks.mjs app-ids HEAD refs/remotes/pr/merge
+      - name: Libraries are imported by declared package name
+        if: success() || failure()
+        run: node .github/scripts/protected-checks.mjs lib-imports HEAD refs/remotes/pr/merge
+      - name: Find affected apps and libraries
+        id: affected
+        if: success() || failure()
+        run: node .github/scripts/affected-apps.mjs HEAD refs/remotes/pr/merge >> "$GITHUB_OUTPUT"
+
+  # Builds, typechecks and tests each affected app and library the way
+  # the deploy will: one root `npm ci`, then the workspace's own scripts.
+  build:
+    needs: protected-checks
+    if: needs.protected-checks.outputs.targets != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        target: ${{ fromJson(needs.protected-checks.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.protected-checks.outputs.merge_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck --if-present -w "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Test
+        run: npm test --if-present -w "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Build
+        run: npm run build --if-present -w "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+
+  # One required status for the whole matrix: the matrix's job names depend on
+  # which apps a PR affects, so they can't be required one by one.
+  protected-builds:
+    needs: [protected-checks, build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CHECKS: ${{ needs.protected-checks.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          if [ "$CHECKS" != success ]; then
+            echo "::error::protected-checks didn't pass, so affected apps weren't built."
+            exit 1
+          fi
+          if [ "$BUILD" != success ] && [ "$BUILD" != skipped ]; then
+            echo "::error::An affected app or library failed to typecheck, test or build. A library change must keep every app that uses it working: see the failed build jobs."
+            exit 1
+          fi
+          echo "Every affected app and library built."
