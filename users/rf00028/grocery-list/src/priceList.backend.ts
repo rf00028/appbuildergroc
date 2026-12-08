@@ -1,5 +1,6 @@
 import { findProduct, priceAt, resolveProduct } from './connectors/catalog';
 import { isPreference, type Preference } from './connectors/preferences';
+import { getKrogerToken, isKrogerLocationId, searchProduct, type KrogerProduct } from './connectors/kroger';
 import { getStore, isStoreId } from './connectors/stores';
 import type {
     ListItemRequest,
@@ -50,26 +51,70 @@ function sanitizePreferences(preferences: unknown): Preference[] {
     return Array.isArray(preferences) ? [...new Set(preferences.filter(isPreference))] : [];
 }
 
+// Looks up every term at one Kroger store. Terms Kroger doesn't carry map to
+// undefined.
+async function krogerProducts(terms: string[], locationId: string): Promise<Map<string, KrogerProduct | undefined>> {
+    const token = await getKrogerToken();
+    const unique = [...new Set(terms)];
+    const results = await Promise.all(unique.map((term) => searchProduct(token, term, locationId)));
+    return new Map(unique.map((term, index) => [term, results[index]]));
+}
+
 // Prices a grocery list at every enabled store connector and works out the
 // cheapest single store and the cheapest split across stores. Dietary
-// preferences swap in substitutes and organic versions before pricing.
+// preferences swap in substitutes and organic versions before pricing. With a
+// Kroger store selected, Kroger prices come live from that store.
 export async function priceList(
     items: ListItemRequest[],
     storeIds: StoreId[],
     preferences: Preference[] = [],
+    krogerLocationId?: string,
 ): Promise<PriceListResult> {
     const requests = sanitizeItems(items);
     const stores = sanitizeStores(storeIds);
     const activePreferences = sanitizePreferences(preferences);
 
-    const pricedItems: PricedItem[] = requests.map((request) => {
+    const resolvedItems = requests.map((request) => {
         const matched = findProduct(request.name);
-        if (!matched) {
+        return { request, resolved: matched ? resolveProduct(matched, activePreferences) : undefined };
+    });
+    const termFor = ({ product, isOrganic }: { product: { name: string }; isOrganic: boolean }) =>
+        isOrganic ? `Organic ${product.name}` : product.name;
+
+    let kroger: PriceListResult['kroger'];
+    let live: Map<string, KrogerProduct | undefined> | undefined;
+    if (stores.includes('kroger') && isKrogerLocationId(krogerLocationId)) {
+        kroger = { locationId: krogerLocationId };
+        try {
+            const terms = resolvedItems.flatMap(({ resolved }) => (resolved ? [termFor(resolved)] : []));
+            live = await krogerProducts(terms, krogerLocationId);
+        } catch (error) {
+            kroger.error = error instanceof Error ? error.message : 'The Kroger lookup failed.';
+        }
+    }
+
+    const pricedItems: PricedItem[] = resolvedItems.map(({ request, resolved }) => {
+        if (!resolved) {
             return { request, offers: [] };
         }
-        const resolved = resolveProduct(matched, activePreferences);
         const { product, isOrganic } = resolved;
         const offers: StoreOffer[] = stores.map((storeId) => {
+            if (storeId === 'kroger' && live) {
+                const match = live.get(termFor(resolved));
+                if (!match?.inStock || match.unitPrice === undefined) {
+                    return { storeId, available: false, isLive: true, productId: match?.productId };
+                }
+                return {
+                    storeId,
+                    available: true,
+                    isLive: true,
+                    brand: match.brand,
+                    productId: match.productId,
+                    description: [match.description, match.size].filter(Boolean).join(' · '),
+                    unitPrice: match.unitPrice,
+                    linePrice: roundCents(match.unitPrice * request.quantity),
+                };
+            }
             const price = priceAt(product, storeId, isOrganic);
             if (!price) {
                 return { storeId, available: false };
@@ -139,6 +184,7 @@ export async function priceList(
         items: pricedItems,
         totals,
         bestStoreId: bestStore?.storeId,
+        kroger,
         splitCart: {
             lines: splitLines,
             subtotal: roundCents(splitLines.reduce((sum, line) => sum + line.linePrice, 0)),

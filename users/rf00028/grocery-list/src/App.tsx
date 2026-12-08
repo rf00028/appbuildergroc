@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Badge } from '@datadog/druids/pills/Badge';
 import { Button } from '@datadog/druids/form/Button';
 import { Checkbox } from '@datadog/druids/form/Checkbox';
@@ -7,8 +7,6 @@ import { InputText } from '@datadog/druids/form/InputText';
 import { ToggleButtons } from '@datadog/druids/form/ToggleButtons';
 import { ToggleSwitch } from '@datadog/druids/form/ToggleSwitch';
 import { MessageBox } from '@datadog/druids/misc/MessageBox';
-import { Spacing } from '@datadog/druids/layout/Spacing';
-import { Text } from '@datadog/druids/typography/Text';
 import { MinusIcon } from '@datadog/druids/icons/Minus';
 import { PlusIcon } from '@datadog/druids/icons/Plus';
 import { TrashIcon } from '@datadog/druids/icons/Trash';
@@ -17,8 +15,10 @@ import './App.css';
 import { POPULAR_ITEMS, findProduct } from './connectors/catalog';
 import { PREFERENCES, isPreference, preferenceLabel, type Preference } from './connectors/preferences';
 import { STORE_CONNECTORS, STORE_IDS, getStore } from './connectors/stores';
-import type { ListItemRequest, PriceListResult, StoreId } from './connectors/types';
+import type { KrogerLocation, ListItemRequest, PriceListResult, StoreId } from './connectors/types';
+import { KrogerStorePicker } from './KrogerStorePicker';
 import { ListGenerator } from './ListGenerator';
+import { SectionHeader } from './SectionHeader';
 import { priceList } from './priceList.backend';
 
 interface ListItem {
@@ -30,6 +30,7 @@ interface ListItem {
 
 const STORAGE_KEY = 'grocery-list:v1';
 const PREFERENCES_KEY = 'grocery-list:preferences';
+const KROGER_STORE_KEY = 'grocery-list:kroger-store';
 
 const STARTER_LIST: ListItem[] = [
     { id: 'starter-1', name: 'Bananas', quantity: 2, isDone: false },
@@ -88,6 +89,26 @@ function savePreferences(preferences: Preference[]) {
     }
 }
 
+function loadKrogerStore(): KrogerLocation | undefined {
+    try {
+        const parsed: unknown = JSON.parse(window.localStorage.getItem(KROGER_STORE_KEY) ?? 'null');
+        if (parsed && typeof parsed === 'object' && typeof (parsed as KrogerLocation).locationId === 'string') {
+            return parsed as KrogerLocation;
+        }
+    } catch {
+        // Ignore unreadable storage.
+    }
+    return undefined;
+}
+
+function saveKrogerStore(store: KrogerLocation | undefined) {
+    try {
+        window.localStorage.setItem(KROGER_STORE_KEY, JSON.stringify(store ?? null));
+    } catch {
+        // Ignore blocked storage.
+    }
+}
+
 function newId(): string {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -98,6 +119,21 @@ function StoreName({ storeId }: { storeId: StoreId }) {
         <span className="store-name">
             <span className="store-dot" style={{ backgroundColor: store.color }} />
             {store.name}
+        </span>
+    );
+}
+
+function StoreLogo({ storeId }: { storeId: StoreId }) {
+    const store = getStore(storeId);
+    const initials = store.name
+        .split(/[\s+]+/)
+        .filter(Boolean)
+        .map((word) => word[0])
+        .join('')
+        .slice(0, 2);
+    return (
+        <span className="store-logo" style={{ backgroundColor: store.color }} aria-hidden>
+            {initials}
         </span>
     );
 }
@@ -139,12 +175,14 @@ function App() {
     const [draft, setDraft] = useState('');
     const [enabledStores, setEnabledStores] = useState<StoreId[]>(STORE_IDS);
     const [preferences, setPreferences] = useState<Preference[]>(loadPreferences);
+    const [krogerStore, setKrogerStore] = useState<KrogerLocation | undefined>(loadKrogerStore);
     const [orderPlan, setOrderPlan] = useState<OrderPlan>('best');
     // Lines the user has added to the retailer's cart, keyed by store and product.
     const [addedLines, setAddedLines] = useState<Record<string, boolean>>({});
 
     useEffect(() => saveList(items), [items]);
     useEffect(() => savePreferences(preferences), [preferences]);
+    useEffect(() => saveKrogerStore(krogerStore), [krogerStore]);
 
     // Items already in the cart don't need pricing.
     const toBuy = useMemo(
@@ -153,8 +191,8 @@ function App() {
     );
 
     const pricing = useQuery({
-        queryKey: ['priceList', toBuy, enabledStores, preferences],
-        queryFn: () => priceList(toBuy, enabledStores, preferences),
+        queryKey: ['priceList', toBuy, enabledStores, preferences, krogerStore?.locationId],
+        queryFn: () => priceList(toBuy, enabledStores, preferences, krogerStore?.locationId),
         placeholderData: keepPreviousData,
     });
 
@@ -214,52 +252,91 @@ function App() {
     const orders = result && visibleStores.length > 0 ? buildOrders(result, activePlan) : [];
     const toggleAdded = (key: string) => setAddedLines((current) => ({ ...current, [key]: !current[key] }));
 
+    const toBuyCount = items.filter((item) => !item.isDone).length;
+    const inCartCount = items.length - toBuyCount;
+    // What the best store saves over the priciest store that carries the same items.
+    const comparableTotals = bestTotal
+        ? (result?.totals.filter((total) => total.itemsAvailable === bestTotal.itemsAvailable) ?? [])
+        : [];
+    const savings =
+        bestTotal && comparableTotals.length > 1
+            ? Math.max(...comparableTotals.map((total) => total.total)) - bestTotal.total
+            : undefined;
+
     return (
-        <Spacing as="main" padding="lg" className="grocery-app">
-            <Text as="h1" size="xl" weight="bold" marginBottom="xs">
-                🛒 Grocery List
-            </Text>
-            <Text as="p" size="md" variant="secondary" marginBottom="lg">
-                Build a list once, compare it across Walmart+, Instacart, Kroger, Aldi and Amazon Fresh, then order from the cheapest.
-            </Text>
+        <main className="grocery-app">
+            <header className="hero">
+                <div className="hero-copy">
+                    <span className="hero-eyebrow">Compare · Save · Order</span>
+                    <h1>
+                        <span className="hero-emoji" aria-hidden>
+                            🛒
+                        </span>
+                        Grocery List
+                    </h1>
+                    <p>
+                        Build a list once, compare it across Walmart+, Instacart, Kroger, Aldi and Amazon Fresh, then
+                        order from the cheapest.
+                    </p>
+                </div>
+                <div className="hero-stats">
+                    <div className="stat">
+                        <span className="stat-label">To buy</span>
+                        <span className="stat-value">{toBuyCount}</span>
+                        <span className="stat-detail">
+                            {inCartCount > 0 ? `${inCartCount} already in cart` : `item${toBuyCount === 1 ? '' : 's'} on your list`}
+                        </span>
+                    </div>
+                    <div className="stat">
+                        <span className="stat-label">Best total</span>
+                        <span className="stat-value">{bestTotal ? formatPrice(bestTotal.total) : '—'}</span>
+                        <span className="stat-detail">
+                            {bestTotal ? `at ${getStore(bestTotal.storeId).name}` : 'add items to compare'}
+                        </span>
+                    </div>
+                    <div className="stat is-highlight">
+                        <span className="stat-label">You save</span>
+                        <span className="stat-value">{savings !== undefined ? formatPrice(savings) : '—'}</span>
+                        <span className="stat-detail">vs. the priciest store</span>
+                    </div>
+                </div>
+            </header>
 
             <section className="panel">
-                <div className="panel-header">
-                    <Text as="h2" size="lg" weight="bold">
-                        Store connectors
-                    </Text>
-                    <Badge label="Demo data" size="sm" />
-                </div>
+                <SectionHeader
+                    step={1}
+                    title="Choose your stores"
+                    subtitle={`Comparing ${visibleStores.length} of ${STORE_CONNECTORS.length} retailers`}
+                >
+                    <Badge label={krogerStore && enabledStores.includes('kroger') ? 'Kroger live · others demo' : 'Demo prices'} size="sm" />
+                </SectionHeader>
                 <div className="connector-grid">
                     {STORE_CONNECTORS.map((store) => {
                         const isEnabled = enabledStores.includes(store.id);
                         return (
                             <div
                                 key={store.id}
-                                className={`connector-card${isEnabled ? '' : ' is-disabled'}`}
-                                style={{ borderTopColor: store.color }}
+                                className={`connector-card${isEnabled ? ' is-enabled' : ' is-disabled'}`}
+                                style={{ '--store-color': store.color } as CSSProperties}
                             >
                                 <div className="connector-title">
-                                    <Text as="span" size="md" weight="bold">
-                                        {store.name}
-                                    </Text>
+                                    <StoreLogo storeId={store.id} />
+                                    <span className="connector-name">{store.name}</span>
                                     <ToggleSwitch
                                         isChecked={isEnabled}
                                         ariaLabel={`Use ${store.name}`}
                                         onChange={() => toggleStore(store.id)}
                                     />
                                 </div>
-                                <Text as="p" size="sm" variant="secondary">
-                                    {store.tagline}
-                                </Text>
+                                <p className="connector-tagline">{store.tagline}</p>
                                 <div className="connector-footer">
-                                    <Text as="span" size="sm" variant={isEnabled ? 'success' : 'tertiary'}>
-                                        {isEnabled ? '● Comparing' : '○ Off'}
-                                    </Text>
+                                    <span className={`status-pill${isEnabled ? ' is-on' : ''}`}>
+                                        {isEnabled ? 'Comparing' : 'Off'}
+                                    </span>
                                     <Button
                                         label="Sign in"
                                         size="xs"
-                                        isSoft
+                                        isNaked
                                         href={store.signInUrl}
                                         isExternal
                                     />
@@ -268,37 +345,36 @@ function App() {
                         );
                     })}
                 </div>
+                {enabledStores.includes('kroger') && (
+                    <KrogerStorePicker store={krogerStore} onSelect={setKrogerStore} />
+                )}
             </section>
 
-            <section className="panel">
-                <div className="panel-header">
-                    <Text as="h2" size="lg" weight="bold">
-                        Dietary preferences
-                    </Text>
-                </div>
-                <div className="preferences">
-                    <ToggleButtons<Preference, true, true>
-                        size="sm"
-                        isMultiSelect
-                        canBeEmpty
-                        value={preferences}
-                        options={PREFERENCES.map(({ id, label }) => ({ value: id, label }))}
-                        onChange={(value) => setPreferences(value ?? [])}
-                    />
-                </div>
-                <Text as="p" size="sm" variant="secondary" marginTop="xs">
-                    Items that don’t fit are swapped for a product that does, and Organic prices the organic
-                    version. Dietary details are typical for each product type: check the label, especially for
-                    allergies, kosher and halal.
-                </Text>
-            </section>
+            <div className="setup-grid">
+                <section className="panel">
+                    <SectionHeader step={2} title="Dietary preferences" subtitle="Optional: swap items that don’t fit" />
+                    <div className="preferences">
+                        <ToggleButtons<Preference, true, true>
+                            size="sm"
+                            isMultiSelect
+                            canBeEmpty
+                            value={preferences}
+                            options={PREFERENCES.map(({ id, label }) => ({ value: id, label }))}
+                            onChange={(value) => setPreferences(value ?? [])}
+                        />
+                    </div>
+                    <p className="hint">
+                        Items that don’t fit are swapped for a product that does, and Organic prices the organic
+                        version. Dietary details are typical for each product type: check the label, especially for
+                        allergies, kosher and halal.
+                    </p>
+                </section>
 
-            <ListGenerator onAdd={addItems} />
+                <ListGenerator onAdd={addItems} />
+            </div>
 
             <section className="panel">
-                <Text as="h2" size="lg" weight="bold" marginBottom="sm">
-                    My list
-                </Text>
+                <SectionHeader step={4} title="My list" subtitle="Prices per store, cheapest highlighted in green" />
                 <div className="add-row">
                     <InputText
                         value={draft}
@@ -310,18 +386,22 @@ function App() {
                     <Button label="Add" icon={PlusIcon} isPrimary onClick={() => addItem(draft)} />
                 </div>
                 <div className="quick-add">
-                    <Text as="span" size="sm" variant="secondary">
-                        Quick add:
-                    </Text>
+                    <span className="quick-add-label">Quick add</span>
                     {POPULAR_ITEMS.map((name) => (
-                        <Button key={name} label={name} size="xs" isSoft onClick={() => addItem(name)} />
+                        <button key={name} type="button" className="chip" onClick={() => addItem(name)}>
+                            + {name}
+                        </button>
                     ))}
                 </div>
 
                 {items.length === 0 ? (
-                    <Text as="p" size="md" variant="secondary">
-                        Your list is empty. Add something tasty above.
-                    </Text>
+                    <div className="empty-state">
+                        <span className="empty-emoji" aria-hidden>
+                            🥕
+                        </span>
+                        <p className="empty-title">Your list is empty</p>
+                        <p className="hint">Add something tasty above, or generate a list from an event or recipe.</p>
+                    </div>
                 ) : (
                     <div className="table-wrap">
                         <table className="price-table">
@@ -333,6 +413,9 @@ function App() {
                                     {visibleStores.map((storeId) => (
                                         <th key={storeId} className="col-price">
                                             <StoreName storeId={storeId} />
+                                            {storeId === 'kroger' && result?.kroger && !result.kroger.error && (
+                                                <span className="live-pill">Live</span>
+                                            )}
                                         </th>
                                     ))}
                                     <th className="col-actions" aria-label="Actions" />
@@ -412,15 +495,17 @@ function App() {
                                                     <td
                                                         key={storeId}
                                                         className={`col-price${isCheapest ? ' is-cheapest' : ''}`}
-                                                        title={offer?.brand}
+                                                        title={offer?.description ?? offer?.brand}
                                                     >
-                                                        {item.isDone
-                                                            ? ''
-                                                            : offer?.available
-                                                              ? formatPrice(offer.linePrice)
-                                                              : offer
-                                                                ? 'Out of stock'
-                                                                : '—'}
+                                                        {item.isDone ? (
+                                                            ''
+                                                        ) : offer?.available ? (
+                                                            <span className="price">{formatPrice(offer.linePrice)}</span>
+                                                        ) : offer ? (
+                                                            <span className="out-of-stock">Out of stock</span>
+                                                        ) : (
+                                                            '—'
+                                                        )}
                                                     </td>
                                                 );
                                             })}
@@ -460,9 +545,16 @@ function App() {
                                                 return (
                                                     <td
                                                         key={storeId}
-                                                        className={`col-price${isBest ? ' is-cheapest' : ''}`}
+                                                        className={`col-price${isBest ? ' is-best' : ''}`}
                                                     >
-                                                        {formatPrice(total?.[key])}
+                                                        {isBest ? (
+                                                            <span className="best-total">
+                                                                <span className="best-tag">Best</span>
+                                                                {formatPrice(total?.[key])}
+                                                            </span>
+                                                        ) : (
+                                                            formatPrice(total?.[key])
+                                                        )}
                                                     </td>
                                                 );
                                             })}
@@ -479,43 +571,43 @@ function App() {
                         The pricing backend function failed. Backend functions run when the app is previewed or deployed in Datadog.
                     </MessageBox>
                 )}
+                {result?.kroger?.error && (
+                    <MessageBox level="warning" title="Showing demo Kroger prices" marginTop="md">
+                        The live Kroger lookup failed ({result.kroger.error}). Check that the Kroger connection’s
+                        client ID and secret are right and that the Kroger app has the Product scope.
+                    </MessageBox>
+                )}
                 {visibleStores.length === 0 && (
                     <MessageBox level="warning" title="No stores connected" marginTop="md">
                         Turn on at least one store connector to compare prices.
                     </MessageBox>
                 )}
                 {unmatched.length > 0 && (
-                    <Text as="p" size="sm" variant="secondary" marginTop="sm">
+                    <p className="hint">
                         No catalog match for {unmatched.map((priced) => `"${priced.request.name}"`).join(', ')}.
-                    </Text>
+                    </p>
                 )}
             </section>
 
             {result && result.splitCart.lines.length > 0 && visibleStores.length > 0 && (
                 <section className="summary-grid">
-                    <div className="panel summary-card">
-                        <Text as="h2" size="lg" weight="bold" marginBottom="sm">
-                            Best single store
-                        </Text>
+                    <div className="panel summary-card is-best">
+                        <span className="summary-label">🏆 Best single store</span>
                         {bestTotal ? (
                             <>
-                                <Text as="p" size="xl" weight="bold">
-                                    <StoreName storeId={bestTotal.storeId} />
-                                </Text>
-                                <Text as="p" size="md">
-                                    {formatPrice(bestTotal.total)} including fees
-                                </Text>
+                                <div className="summary-store">
+                                    <StoreLogo storeId={bestTotal.storeId} />
+                                    <span>{getStore(bestTotal.storeId).name}</span>
+                                </div>
+                                <span className="summary-price">{formatPrice(bestTotal.total)}</span>
+                                <span className="hint">including delivery and service fees</span>
                             </>
                         ) : (
-                            <Text as="p" size="md" variant="secondary">
-                                No connected store carries every item. Try the split cart.
-                            </Text>
+                            <p className="hint">No connected store carries every item. Try the split cart.</p>
                         )}
                     </div>
                     <div className="panel summary-card">
-                        <Text as="h2" size="lg" weight="bold" marginBottom="sm">
-                            Split cart (cheapest per item)
-                        </Text>
+                        <span className="summary-label">✂️ Split cart · cheapest per item</span>
                         <ul className="split-list">
                             {result.splitCart.lines.map((line) => (
                                 <li key={line.itemName}>
@@ -525,19 +617,21 @@ function App() {
                                 </li>
                             ))}
                         </ul>
-                        <Text as="p" size="md" weight="bold" marginTop="sm">
-                            {formatPrice(result.splitCart.subtotal)} before fees
-                        </Text>
+                        <div className="split-total">
+                            <span>Before fees</span>
+                            <span className="split-price">{formatPrice(result.splitCart.subtotal)}</span>
+                        </div>
                     </div>
                 </section>
             )}
 
             {orders.length > 0 && (
                 <section className="panel">
-                    <div className="panel-header order-header">
-                        <Text as="h2" size="lg" weight="bold">
-                            Place your order
-                        </Text>
+                    <SectionHeader
+                        step={5}
+                        title="Place your order"
+                        subtitle="Add each item to the retailer's cart, then check out there"
+                    >
                         <ToggleButtons<OrderPlan>
                             size="sm"
                             value={activePlan}
@@ -551,30 +645,36 @@ function App() {
                                 { value: 'split', label: 'Split cart' },
                             ]}
                         />
+                    </SectionHeader>
+                    <div className="notice">
+                        <span aria-hidden>🔒</span>
+                        <span>
+                            Sign in and check out on each retailer's site with your own account; this app never sees
+                            your password or payment details and can't place the order for you. For each item, open it
+                            at the store, add it to your cart, and tick it off here. The retailer's cart shows the real
+                            price, which can differ from these estimates.
+                        </span>
                     </div>
-                    <Text as="p" size="sm" variant="secondary" marginBottom="md">
-                        Sign in and check out on each retailer's site with your own account; this app never sees
-                        your password or payment details. For each item, open it at the store, add it to your
-                        cart, and tick it off here. The retailer's cart shows the real price, which can differ
-                        from these estimates.
-                    </Text>
                     <div className="order-grid">
                         {orders.map((order) => {
                             const store = getStore(order.storeId);
                             const addedCount = order.lines.filter(
                                 (line) => addedLines[`${order.storeId}:${line.productName}`],
                             ).length;
+                            const progress = Math.round((addedCount / order.lines.length) * 100);
                             return (
                                 <div
                                     key={order.storeId}
                                     className="order-card"
-                                    style={{ borderTopColor: store.color }}
+                                    style={{ '--store-color': store.color } as CSSProperties}
                                 >
                                     <div className="connector-title">
-                                        <Text as="span" size="md" weight="bold">
-                                            <StoreName storeId={order.storeId} />
-                                        </Text>
+                                        <StoreLogo storeId={order.storeId} />
+                                        <span className="connector-name">{store.name}</span>
                                         <Button label="Sign in" size="xs" isSoft href={store.signInUrl} isExternal />
+                                    </div>
+                                    <div className="progress" aria-hidden>
+                                        <div className="progress-bar" style={{ width: `${progress}%` }} />
                                     </div>
                                     <ul className="order-lines">
                                         {order.lines.map((line) => {
@@ -602,10 +702,9 @@ function App() {
                                         })}
                                     </ul>
                                     <div className="connector-footer">
-                                        <Text as="span" size="sm" variant="secondary">
-                                            {addedCount} of {order.lines.length} added · {formatPrice(order.subtotal)}{' '}
-                                            est.
-                                        </Text>
+                                        <span className="hint">
+                                            {addedCount} of {order.lines.length} added · {formatPrice(order.subtotal)} est.
+                                        </span>
                                         <Button
                                             label={`Check out at ${store.name}`}
                                             size="sm"
@@ -618,13 +717,13 @@ function App() {
                             );
                         })}
                     </div>
-                    <Text as="p" size="sm" variant="tertiary" marginTop="sm">
-                        Links open in a new tab. If nothing opens, your browser blocked the new tab from this
-                        embedded app.
-                    </Text>
+                    <p className="hint">
+                        Links open in a new tab. If nothing opens, your browser blocked the new tab from this embedded
+                        app.
+                    </p>
                 </section>
             )}
-        </Spacing>
+        </main>
     );
 }
 
