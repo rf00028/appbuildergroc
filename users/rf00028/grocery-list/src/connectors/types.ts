@@ -32,6 +32,12 @@ export interface StoreOffer {
     brand?: string;
     unitPrice?: number;
     linePrice?: number;
+    // Set when the price comes from the retailer's live API instead of the
+    // demo catalog.
+    isLive?: boolean;
+    // Retailer product the live price is for.
+    productId?: string;
+    description?: string;
 }
 
 export interface PricedItem {
@@ -74,4 +80,17 @@ export interface PriceListResult {
         lines: SplitCartLine[];
         subtotal: number;
     };
+    // Kroger store the Kroger prices come from, when one is selected.
+    kroger?: {
+        locationId: string;
+        // Set when the live lookup failed and Kroger fell back to demo prices.
+        error?: string;
+    };
+}
+
+export interface KrogerLocation {
+    locationId: string;
+    name: string;
+    chain: string;
+    address: string;
 }

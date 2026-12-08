@@ -737,3 +737,107 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+/* Kroger store picker */
+
+.kroger-store,
+.kroger-picker {
+    margin-top: 14px;
+    padding: 14px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, #21409a 30%, transparent);
+    background: color-mix(in srgb, #21409a 6%, transparent);
+}
+
+.kroger-store {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.kroger-pin {
+    font-size: 20px;
+}
+
+.kroger-store-text,
+.kroger-picker-header {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.kroger-picker-header {
+    margin-bottom: 10px;
+}
+
+.kroger-store-text .hint,
+.kroger-picker-header .hint,
+.kroger-result .hint {
+    margin: 0;
+}
+
+.kroger-store-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.live-pill {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    vertical-align: middle;
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+}
+
+.kroger-store-name .live-pill {
+    margin-left: 0;
+}
+
+.kroger-results {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 8px;
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+}
+
+.kroger-result {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--card-border);
+    background: var(--ui-background);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.kroger-result:hover,
+.kroger-result.is-selected {
+    border-color: #21409a;
+}
+
+.kroger-result.is-selected {
+    box-shadow: 0 0 0 1px #21409a;
+}
+
+.kroger-result:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}

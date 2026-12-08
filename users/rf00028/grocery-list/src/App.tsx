@@ -15,7 +15,8 @@ import './App.css';
 import { POPULAR_ITEMS, findProduct } from './connectors/catalog';
 import { PREFERENCES, isPreference, preferenceLabel, type Preference } from './connectors/preferences';
 import { STORE_CONNECTORS, STORE_IDS, getStore } from './connectors/stores';
-import type { ListItemRequest, PriceListResult, StoreId } from './connectors/types';
+import type { KrogerLocation, ListItemRequest, PriceListResult, StoreId } from './connectors/types';
+import { KrogerStorePicker } from './KrogerStorePicker';
 import { ListGenerator } from './ListGenerator';
 import { SectionHeader } from './SectionHeader';
 import { priceList } from './priceList.backend';
@@ -29,6 +30,7 @@ interface ListItem {
 
 const STORAGE_KEY = 'grocery-list:v1';
 const PREFERENCES_KEY = 'grocery-list:preferences';
+const KROGER_STORE_KEY = 'grocery-list:kroger-store';
 
 const STARTER_LIST: ListItem[] = [
     { id: 'starter-1', name: 'Bananas', quantity: 2, isDone: false },
@@ -82,6 +84,26 @@ function loadPreferences(): Preference[] {
 function savePreferences(preferences: Preference[]) {
     try {
         window.localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences));
+    } catch {
+        // Ignore blocked storage.
+    }
+}
+
+function loadKrogerStore(): KrogerLocation | undefined {
+    try {
+        const parsed: unknown = JSON.parse(window.localStorage.getItem(KROGER_STORE_KEY) ?? 'null');
+        if (parsed && typeof parsed === 'object' && typeof (parsed as KrogerLocation).locationId === 'string') {
+            return parsed as KrogerLocation;
+        }
+    } catch {
+        // Ignore unreadable storage.
+    }
+    return undefined;
+}
+
+function saveKrogerStore(store: KrogerLocation | undefined) {
+    try {
+        window.localStorage.setItem(KROGER_STORE_KEY, JSON.stringify(store ?? null));
     } catch {
         // Ignore blocked storage.
     }
@@ -153,12 +175,14 @@ function App() {
     const [draft, setDraft] = useState('');
     const [enabledStores, setEnabledStores] = useState<StoreId[]>(STORE_IDS);
     const [preferences, setPreferences] = useState<Preference[]>(loadPreferences);
+    const [krogerStore, setKrogerStore] = useState<KrogerLocation | undefined>(loadKrogerStore);
     const [orderPlan, setOrderPlan] = useState<OrderPlan>('best');
     // Lines the user has added to the retailer's cart, keyed by store and product.
     const [addedLines, setAddedLines] = useState<Record<string, boolean>>({});
 
     useEffect(() => saveList(items), [items]);
     useEffect(() => savePreferences(preferences), [preferences]);
+    useEffect(() => saveKrogerStore(krogerStore), [krogerStore]);
 
     // Items already in the cart don't need pricing.
     const toBuy = useMemo(
@@ -167,8 +191,8 @@ function App() {
     );
 
     const pricing = useQuery({
-        queryKey: ['priceList', toBuy, enabledStores, preferences],
-        queryFn: () => priceList(toBuy, enabledStores, preferences),
+        queryKey: ['priceList', toBuy, enabledStores, preferences, krogerStore?.locationId],
+        queryFn: () => priceList(toBuy, enabledStores, preferences, krogerStore?.locationId),
         placeholderData: keepPreviousData,
     });
 
@@ -284,7 +308,7 @@ function App() {
                     title="Choose your stores"
                     subtitle={`Comparing ${visibleStores.length} of ${STORE_CONNECTORS.length} retailers`}
                 >
-                    <Badge label="Demo prices" size="sm" />
+                    <Badge label={krogerStore && enabledStores.includes('kroger') ? 'Kroger live · others demo' : 'Demo prices'} size="sm" />
                 </SectionHeader>
                 <div className="connector-grid">
                     {STORE_CONNECTORS.map((store) => {
@@ -321,6 +345,9 @@ function App() {
                         );
                     })}
                 </div>
+                {enabledStores.includes('kroger') && (
+                    <KrogerStorePicker store={krogerStore} onSelect={setKrogerStore} />
+                )}
             </section>
 
             <div className="setup-grid">
@@ -386,6 +413,9 @@ function App() {
                                     {visibleStores.map((storeId) => (
                                         <th key={storeId} className="col-price">
                                             <StoreName storeId={storeId} />
+                                            {storeId === 'kroger' && result?.kroger && !result.kroger.error && (
+                                                <span className="live-pill">Live</span>
+                                            )}
                                         </th>
                                     ))}
                                     <th className="col-actions" aria-label="Actions" />
@@ -465,7 +495,7 @@ function App() {
                                                     <td
                                                         key={storeId}
                                                         className={`col-price${isCheapest ? ' is-cheapest' : ''}`}
-                                                        title={offer?.brand}
+                                                        title={offer?.description ?? offer?.brand}
                                                     >
                                                         {item.isDone ? (
                                                             ''
@@ -539,6 +569,12 @@ function App() {
                 {pricing.isError && (
                     <MessageBox level="danger" title="Couldn't price your list" marginTop="md">
                         The pricing backend function failed. Backend functions run when the app is previewed or deployed in Datadog.
+                    </MessageBox>
+                )}
+                {result?.kroger?.error && (
+                    <MessageBox level="warning" title="Showing demo Kroger prices" marginTop="md">
+                        The live Kroger lookup failed ({result.kroger.error}). Check that the Kroger connection’s
+                        client ID and secret are right and that the Kroger app has the Product scope.
                     </MessageBox>
                 )}
                 {visibleStores.length === 0 && (
